@@ -10,6 +10,11 @@ node_modules/
 /backend/prisma/*.db-journal
 
 # Environment Variables - NEVER COMMIT THESE
+.env
+.env.local
+.env.development
+.env.staging
+.env.production
 .env.*.local
 *.env
 !.env.example
