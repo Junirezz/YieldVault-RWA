@@ -574,9 +574,16 @@ async function handleVaultOperation(
 
   try {
     if (idempotencyKey) {
+      // Scope the idempotency key by the authenticated wallet so the same
+      // client-provided key from two different wallets is treated as distinct
+      // (Issue #1727). Falls back to the raw key when no wallet is resolved,
+      // preserving existing single-wallet behavior.
+      const scopedKey = normalizedWallet
+        ? `${normalizedWallet}:${idempotencyKey}`
+        : idempotencyKey;
       const fingerprint = generateFingerprint(req.body);
       const { result, replayed } = await idempotencyStore.execute(
-        idempotencyKey,
+        scopedKey,
         fingerprint,
         operation
       );

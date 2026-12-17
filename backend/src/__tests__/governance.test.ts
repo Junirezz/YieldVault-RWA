@@ -4,6 +4,7 @@ import { idempotencyStore } from '../idempotency';
 import { getJobMetrics, resetJobGovernance, runJobWithRetry } from '../jobGovernance';
 import { clearAdminAuditLogsForTests } from '../adminAudit';
 import { registerApiKey } from '../middleware/apiKeyAuth';
+import { Keypair } from '@stellar/stellar-base';
 
 describe('Backend governance', () => {
   const adminApiKey = 'admin-test-key';
@@ -70,6 +71,47 @@ describe('Backend governance', () => {
 
     expect(first.status).toBe(201);
     expect(second.status).toBe(409);
+  });
+
+  describe('Issue #1727: scope idempotency keys per wallet', () => {
+    const sharedKey = 'shared-wallet-key-1';
+
+    const depositPayload = (wallet: string) => ({
+      amount: 250,
+      asset: 'USDC',
+      walletAddress: wallet,
+    });
+
+    it('treats the same idempotency key from different wallets as distinct', async () => {
+      // Two genuine, checksum-valid Stellar wallets.
+      const walletA = Keypair.random().publicKey();
+      const walletB = Keypair.random().publicKey();
+
+      // Wallet A executes the operation first under the shared key.
+      const firstA = await request(app)
+        .post('/api/v1/vault/deposits')
+        .set('x-idempotency-key', sharedKey)
+        .send(depositPayload(walletA));
+      expect(firstA.status).toBe(201);
+
+      // Wallet B reuses the same key: must NOT replay Wallet A's response.
+      const firstB = await request(app)
+        .post('/api/v1/vault/deposits')
+        .set('x-idempotency-key', sharedKey)
+        .send(depositPayload(walletB));
+      expect(firstB.status).toBe(201);
+      expect(firstB.headers['idempotency-status']).not.toBe('replayed');
+      expect(firstB.body.id).not.toBe(firstA.body.id);
+
+      // Wallet A reusing its own key replays the original response.
+      const replayA = await request(app)
+        .post('/api/v1/vault/deposits')
+        .set('x-idempotency-key', sharedKey)
+        .send(depositPayload(walletA));
+      expect(replayA.status).toBe(201);
+      expect(replayA.headers['idempotency-status']).toBe('replayed');
+      expect(replayA.body).toEqual(firstA.body);
+    });
   });
 
   it('retries jobs according to policy and dead-letters after exhaustion', async () => {
